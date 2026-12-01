@@ -42,9 +42,13 @@ func verifyProcessLabels(t *testing.T, namespaceName string, adminPod string) (a
 
 		containerId, ok := obj.Labels["container-id"]
 		require.True(t, ok)
-		// check that Pod has container ID
+		// check that Pod has container ID (CRI prefix varies: docker://, containerd://, cri-o://)
 		for _, containerStatus := range pod.Status.ContainerStatuses {
-			require.Equal(t, "docker://"+containerId, containerStatus.ContainerID)
+			reportedID := containerStatus.ContainerID
+			if idx := strings.LastIndex(reportedID, "://"); idx >= 0 {
+				reportedID = reportedID[idx+3:]
+			}
+			require.Equal(t, containerId, reportedID)
 		}
 
 		claimName, ok := obj.Labels["archive-pvc"]

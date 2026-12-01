@@ -997,8 +997,8 @@ func runTestKubernetesSnapshotRestore(t *testing.T, preprovisionVolumes bool, in
 		k8s.RunKubectl(t, kubectlOptions, "exec", admin0, "-c", "admin", "--", "nuocmd", "delete", "database", "--db-name", "demo")
 		k8s.RunKubectl(t, kubectlOptions, "exec", admin0, "-c", "admin", "--", "nuocmd", "delete", "archive", "--archive-id", "0", "--purge")
 
-		// Delete all PVCs for the source database release (archive and journal)
-		k8s.RunKubectl(t, kubectlOptions, "delete", "pvc", "--selector", "release="+sourceDatabaseRelease)
+		// Source PVCs are removed after snapshot-backed PVCs are provisioned. Deleting
+		// them here breaks Longhorn restore (the driver still references the source volume).
 	}
 	options := &helm.Options{
 		SetValues: map[string]string{
@@ -1027,6 +1027,10 @@ func runTestKubernetesSnapshotRestore(t *testing.T, preprovisionVolumes bool, in
 		"cat", "/var/opt/nuodb/archive/nuodb/"+restoredDb+"/restored.txt")
 	require.NoError(t, err, output)
 	require.Equal(t, backupId, strings.TrimSpace(output))
+
+	if inPlaceRestore {
+		k8s.RunKubectl(t, kubectlOptions, "delete", "pvc", "--selector", "release="+sourceDatabaseRelease)
+	}
 
 	// Make sure data written to clone is present
 	output, err = testlib.RunSQL(t, namespaceName, admin0, restoredDb, "SELECT id FROM testtbl")

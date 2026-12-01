@@ -897,9 +897,7 @@ func TestCornerCaseKubernetesSnapshotRestore(t *testing.T) {
 	admin0 := fmt.Sprintf("%s-0", admin)
 	smNamePattern := "sm-%s-nuodb-cluster0-%s-0"
 
-	deleteDb := func(helmChartName string, dbName string, hasJournal bool) {
-		helm.DeleteE(t, &options, helmChartName, true)
-
+	deleteDbPvcs := func(helmChartName string, dbName string, hasJournal bool) {
 		smPod := fmt.Sprintf(smNamePattern, helmChartName, dbName)
 		archivePvc := "archive-volume-" + smPod
 		k8s.RunKubectl(t, kubectlOptions, "delete", "persistentvolumeclaim", archivePvc)
@@ -908,6 +906,23 @@ func TestCornerCaseKubernetesSnapshotRestore(t *testing.T) {
 			journalPvc := "journal-volume-" + smPod
 			k8s.RunKubectl(t, kubectlOptions, "delete", "persistentvolumeclaim", journalPvc)
 		}
+	}
+
+	deleteDbOnly := func(helmChartName string) {
+		helm.DeleteE(t, &options, helmChartName, true)
+	}
+
+	// Helm uninstall stops pods but leaves database/archive metadata in the domain.
+	// Recreate tests install a new release with the same database name and must not
+	// wait on archive history from the removed source SM.
+	purgeDatabaseFromDomain := func(dbName string) {
+		_, err := k8s.RunKubectlAndGetOutputE(t, kubectlOptions, "exec", admin0, "-c", "admin", "--",
+			"nuocmd", "check", "database", "--db-name", dbName, "--num-processes", "0", "--timeout", "120")
+		if err != nil {
+			require.Contains(t, err.Error(), "TOMBSTONE")
+		}
+		k8s.RunKubectlE(t, kubectlOptions, "exec", admin0, "-c", "admin", "--", "nuocmd", "delete", "database", "--db-name", dbName)
+		testlib.PurgeDatabaseArchives(t, namespaceName, admin0, dbName)
 	}
 
 	// Try to create a database from a snapshot
@@ -982,7 +997,8 @@ func TestCornerCaseKubernetesSnapshotRestore(t *testing.T) {
 			retVal = k8s.GetPodLogs(t, kubectlOptions, k8s.GetPod(t, kubectlOptions, smPod), "engine")
 		}
 
-		deleteDb(databaseChartName, dbName, journalSnapshotName != "")
+		deleteDbOnly(databaseChartName)
+		deleteDbPvcs(databaseChartName, dbName, journalSnapshotName != "")
 		return retVal
 	}
 
@@ -1039,7 +1055,9 @@ func TestCornerCaseKubernetesSnapshotRestore(t *testing.T) {
 		extraArchiveSnapshotName := "noj-dupe-arch-snapshot"
 		testlib.SnapshotVolume(t, namespaceName, archivePvc, extraArchiveSnapshotName)
 
-		deleteDb(sourceDatabaseChartName, sourceDb, false)
+		deleteDbOnly(sourceDatabaseChartName)
+		purgeDatabaseFromDomain(sourceDb)
+		defer deleteDbPvcs(sourceDatabaseChartName, sourceDb, false)
 
 		// Test that sm can start from a snapshot with out a backup.txt if no backupId is supplied
 		t.Run("testArchiveNoBackupId", func(t *testing.T) {
@@ -1058,6 +1076,7 @@ func TestCornerCaseKubernetesSnapshotRestore(t *testing.T) {
 
 		// Test that we can clone an SM with the same domain and database names
 		t.Run("testArchiveRecreate", func(t *testing.T) {
+			purgeDatabaseFromDomain(sourceDb)
 			testDb(t, sourceDb, archiveBidSnapshotName, "", "123abc", true, true)
 		})
 
@@ -1147,7 +1166,9 @@ func TestCornerCaseKubernetesSnapshotRestore(t *testing.T) {
 		journalWrongPathSnapshotName := "jor-moved-snapshot"
 		testlib.SnapshotVolume(t, namespaceName, journalPvc, journalWrongPathSnapshotName)
 
-		deleteDb(sourceDatabaseChartName, sourceDb, true)
+		deleteDbOnly(sourceDatabaseChartName)
+		purgeDatabaseFromDomain(sourceDb)
+		defer deleteDbPvcs(sourceDatabaseChartName, sourceDb, true)
 
 		// Test that sm can start from a journal with out a backup.txt if no backupId is supplied
 		t.Run("testJournalNoBackupId", func(t *testing.T) {
@@ -1166,6 +1187,7 @@ func TestCornerCaseKubernetesSnapshotRestore(t *testing.T) {
 
 		// Test that we can clone an SM with the same domain and database names
 		t.Run("testJournalRecreate", func(t *testing.T) {
+			purgeDatabaseFromDomain(sourceDb)
 			testDb(t, sourceDb, archiveBidSnapshotName, journalBidSnapshotName, "123abc", true, true)
 		})
 
