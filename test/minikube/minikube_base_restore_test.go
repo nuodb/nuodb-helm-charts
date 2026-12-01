@@ -997,8 +997,10 @@ func runTestKubernetesSnapshotRestore(t *testing.T, preprovisionVolumes bool, in
 		k8s.RunKubectl(t, kubectlOptions, "exec", admin0, "-c", "admin", "--", "nuocmd", "delete", "database", "--db-name", "demo")
 		k8s.RunKubectl(t, kubectlOptions, "exec", admin0, "-c", "admin", "--", "nuocmd", "delete", "archive", "--archive-id", "0", "--purge")
 
-		// Source PVCs are removed after snapshot-backed PVCs are provisioned. Deleting
-		// them here breaks Longhorn restore (the driver still references the source volume).
+		// Remove source-release PVCs only after restore PVCs are provisioned (below).
+		// With Longhorn CSI snapshots (VolumeSnapshotClass type snap), the backing
+		// snapshot is tied to the source volume: deleting its PVC before clone can
+		// remove the snapshot and break dataSourceRef restore (longhorn/longhorn#4083).
 	}
 	options := &helm.Options{
 		SetValues: map[string]string{
