@@ -34,7 +34,8 @@ func scheduleDefault(t *testing.T, helmChartPath string, namespaceName string) {
 
 	testlib.Await(t, func() bool {
 		daemonSet := testlib.GetDaemonSet(t, namespaceName, daemonName)
-		return daemonSet.Status.DesiredNumberScheduled == 1
+		return daemonSet.Status.DesiredNumberScheduled > 0 &&
+			daemonSet.Status.NumberReady == daemonSet.Status.DesiredNumberScheduled
 	}, 30*time.Second)
 }
 
@@ -59,7 +60,8 @@ func scheduleLabel(t *testing.T, helmChartPath string, namespaceName string) {
 
 	testlib.Await(t, func() bool {
 		daemonSet := testlib.GetDaemonSet(t, namespaceName, daemonName)
-		return daemonSet.Status.DesiredNumberScheduled == 1
+		return daemonSet.Status.DesiredNumberScheduled > 0 &&
+			daemonSet.Status.NumberReady == daemonSet.Status.DesiredNumberScheduled
 	}, 30*time.Second)
 }
 
