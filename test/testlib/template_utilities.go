@@ -220,12 +220,15 @@ func SplitAndRenderStorageClass(t *testing.T, output string, expectedNrObjects i
 func SplitAndRenderRole(t *testing.T, output string, expectedNrObjects int) []rbacv1.Role {
 	return SplitAndRender[rbacv1.Role](t, output, expectedNrObjects, "Role")
 }
+func SplitAndRenderRoleBinding(t *testing.T, output string, expectedNrObjects int) []rbacv1.RoleBinding {
+	return SplitAndRender[rbacv1.RoleBinding](t, output, expectedNrObjects, "RoleBinding")
+}
 
 func SplitAndRenderClusterRole(t *testing.T, output string, expectedNrObjects int) []rbacv1.ClusterRole {
 	return SplitAndRender[rbacv1.ClusterRole](t, output, expectedNrObjects, "ClusterRole")
 }
 
-func SplitAndRenderClusterClusterRoleBinding(t *testing.T, output string, expectedNrObjects int) []rbacv1.ClusterRoleBinding {
+func SplitAndRenderClusterRoleBinding(t *testing.T, output string, expectedNrObjects int) []rbacv1.ClusterRoleBinding {
 	return SplitAndRender[rbacv1.ClusterRoleBinding](t, output, expectedNrObjects, "ClusterRoleBinding")
 }
 

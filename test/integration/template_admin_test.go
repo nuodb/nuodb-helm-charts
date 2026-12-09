@@ -1613,7 +1613,7 @@ func TestClusterRole(t *testing.T) {
 			}
 
 			// Verify that nuodb-kube-inspector ClusterRoleBinding is created
-			for _, obj := range testlib.SplitAndRenderClusterClusterRoleBinding(t, output, 1) {
+			for _, obj := range testlib.SplitAndRenderClusterRoleBinding(t, output, 1) {
 				assert.Equal(t, "full-name-ns-name-kube-inspector", obj.Name)
 				// Verify that it is binding to the correct role
 				assert.Equal(t, "ClusterRole", obj.RoleRef.Kind)
@@ -1636,7 +1636,7 @@ func TestClusterRole(t *testing.T) {
 		assert.Empty(t, testlib.SplitAndRenderClusterRole(t, output, 0))
 
 		// Verify that a ClusterRoleBinding is not created
-		assert.Empty(t, testlib.SplitAndRenderClusterClusterRoleBinding(t, output, 0))
+		assert.Empty(t, testlib.SplitAndRenderClusterRoleBinding(t, output, 0))
 	})
 }
 

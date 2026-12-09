@@ -26,6 +26,19 @@ and we have to allow for added suffixes including "-hotcopy" and "-NN" where NN 
 {{- end -}}
 
 {{/*
+Create a cluster unique app name.
+*/}}
+{{- define "database.fullclustername" -}}
+{{- $name := include "database.fullname" . -}}
+{{- $ns := .Release.Namespace | trunc 50 | trimSuffix "-" -}}
+{{- if contains $name $ns -}}
+  {{- printf "%s" $name -}}
+{{- else -}}
+  {{- printf "%s-%s" $ns $name -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 The StatefulSet name is limited to 52 charts (https://github.com/kubernetes/kubernetes/issues/64023).
 */}}
 {{- define "database.statefulset.name" -}}
@@ -130,6 +143,29 @@ Return init image
 {{- $registryName :=  default "docker.io" .Values.busybox.image.registry -}}
 {{- $repositoryName := .Values.busybox.image.repository -}}
 {{- $tag := default "latest" .Values.busybox.image.tag | toString -}}
+{{/*
+Helm 2.11 supports the assignment of a value to a variable defined in a different scope,
+but Helm 2.9 and 2.10 doesn't support it, so we need to implement this if-else logic.
+Also, we can't use a single if because lazy evaluation is not an option
+*/}}
+{{- if .Values.global }}
+    {{- if .Values.global.imageRegistry }}
+        {{- printf "%s/%s:%s" .Values.global.imageRegistry $repositoryName $tag -}}
+    {{- else -}}
+        {{- printf "%s/%s:%s" $registryName $repositoryName $tag -}}
+    {{- end -}}
+{{- else -}}
+    {{- printf "%s/%s:%s" $registryName $repositoryName $tag -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Return the autoBackup snapshotter image name
+*/}}
+{{- define "database.autoBackup.image" -}}
+{{- $registryName := .Values.database.autoBackup.image.registry -}}
+{{- $repositoryName := .Values.database.autoBackup.image.repository -}}
+{{- $tag := .Values.database.autoBackup.image.tag | toString -}}
 {{/*
 Helm 2.11 supports the assignment of a value to a variable defined in a different scope,
 but Helm 2.9 and 2.10 doesn't support it, so we need to implement this if-else logic.

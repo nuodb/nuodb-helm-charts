@@ -342,3 +342,65 @@ spec:
 {{- end }}
 {{- end }}
 {{- end }}
+{{- if eq (include "defaultfalse" .Values.database.autoBackup.enabled) "true" }}
+{{- if not (eq (include "database.sm.operationsSidecar.enabled" . ) "true") }}
+{{ fail "database.autoBackup.enabled requires database.sm.operationsSidecar.enabled" }}
+{{- end }}
+---
+apiVersion: {{ include "cronjob.apiVersion" . }}
+kind: CronJob
+metadata:
+  name: {{ template "database.fullname" . }}-backup
+  labels:
+    {{- include "database.resourceLabels" . | nindent 4 }}
+spec:
+  {{/* If the user does not provide a schedule, schedule for Feb 31 and suspend. */}}
+  schedule: {{ default "0 0 31 2 *" .Values.database.autoBackup.schedule | quote}}
+  {{- if not .Values.database.autoBackup.schedule }}
+  suspend: true
+  {{- end }}
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "database.resourceLabels" . | nindent 8 }}
+    spec:
+      template:
+        spec:
+          {{- include "database.securityContext" . | indent 10 }}
+          serviceAccountName: {{ default "" .Values.nuodb.serviceAccount }}
+          containers:
+            - name: snapshotter
+              image: {{ template "database.autoBackup.image" . }}
+              imagePullPolicy: {{ .Values.database.autoBackup.image.pullPolicy }}
+              command: 
+                - "/opt/nuodb-control-plane/bin/nuodb-cp-operator"
+                - "snapshot"
+                - "create"
+                - {{ include "admin.domainName" . | quote }}
+                - {{ include "database.dbName" . | quote }}
+                {{- with .Values.database.autoBackup.timeouts.request }}
+                - "--request-timeout"
+                - {{. | quote }}
+                {{- end }}
+                {{- with .Values.database.autoBackup.timeouts.hooks }}
+                - "--hooks-timeout"
+                - {{. | quote }}
+                {{- end }}
+                {{- with .Values.database.autoBackup.timeouts.complete }}
+                - "--complete-timeout"
+                - {{. | quote}}
+                {{- end }}
+                {{- if eq (include "defaultfalse" .Values.database.autoBackup.waitReady) "true" }}
+                - "--wait-snapshot-ready"
+                {{- end }}
+                - "--id"
+                - $(JOB_NAME)
+              env:
+                - name: JOB_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.labels['batch.kubernetes.io/job-name']
+          restartPolicy: OnFailure
+          {{- include "nuodb.imagePullSecrets" . | indent 10 }}
+{{- end }}

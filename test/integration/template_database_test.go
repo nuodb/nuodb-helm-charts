@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
+	batchv1 "k8s.io/api/batch/v1beta1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -5017,5 +5018,215 @@ func TestLogVolumeSizing(t *testing.T) {
 			output := helm.RenderTemplate(t, options, helmChartPath, "release-name", []string{"templates/persistentvolumeclaim.yaml"})
 			checkLogVolumeSize(t, testlib.SplitAndRenderPersistentVolumeClaim(t, output, 1), "1Gi")
 		})
+	})
+}
+
+func TestDatabaseRole(t *testing.T) {
+	// Path to the helm chart we will test
+	helmChartPath := testlib.DATABASE_HELM_CHART_PATH
+
+	t.Run("testRenderingDisabled", func(t *testing.T) {
+		// By default, there are no Roles to render
+		options := &helm.Options{}
+		output := helm.RenderTemplate(t, options, helmChartPath, "release-name", []string{"templates/role.yaml"})
+		assert.Empty(t, testlib.SplitAndRenderRole(t, output, 0))
+		assert.Empty(t, testlib.SplitAndRenderRoleBinding(t, output, 0))
+		assert.Empty(t, testlib.SplitAndRenderClusterRole(t, output, 0))
+		assert.Empty(t, testlib.SplitAndRenderClusterRoleBinding(t, output, 0))
+
+		// autoBackup requires a Role, but values will forbid it
+		options = &helm.Options{
+			SetValues: map[string]string{
+				"database.autoBackup.enabled":           "true",
+				"database.sm.operationsSidecar.enabled": "true",
+				"nuodb.addRoleBinding":                  "false",
+			},
+		}
+		output = helm.RenderTemplate(t, options, helmChartPath, "release-name", []string{"templates/role.yaml"})
+		assert.Empty(t, testlib.SplitAndRenderRole(t, output, 0))
+		assert.Empty(t, testlib.SplitAndRenderRoleBinding(t, output, 0))
+		assert.Empty(t, testlib.SplitAndRenderClusterRole(t, output, 0))
+		assert.Empty(t, testlib.SplitAndRenderClusterRoleBinding(t, output, 0))
+
+		// Permit a Role but not a ClusterRole
+		options = &helm.Options{
+			SetValues: map[string]string{
+				"database.autoBackup.enabled":           "true",
+				"database.sm.operationsSidecar.enabled": "true",
+				"nuodb.addClusterRoleBinding":           "false",
+			},
+		}
+		output = helm.RenderTemplate(t, options, helmChartPath, "release-name", []string{"templates/role.yaml"})
+		assert.Empty(t, testlib.SplitAndRenderClusterRole(t, output, 0))
+		assert.Empty(t, testlib.SplitAndRenderClusterRoleBinding(t, output, 0))
+		// Check that Role and RoleBinding are still rendered
+		testlib.SplitAndRenderRole(t, output, 1)
+		testlib.SplitAndRenderRoleBinding(t, output, 1)
+	})
+
+	t.Run("testRenderBackupManager", func(t *testing.T) {
+		options := &helm.Options{
+			SetValues: map[string]string{
+				"database.autoBackup.enabled":           "true",
+				"database.sm.operationsSidecar.enabled": "true",
+			},
+		}
+		output := helm.RenderTemplate(t, options, helmChartPath, "release-name", []string{"templates/role.yaml"})
+		testlib.SplitAndRenderRole(t, output, 1)
+		testlib.SplitAndRenderRoleBinding(t, output, 1)
+		testlib.SplitAndRenderClusterRole(t, output, 1)
+		testlib.SplitAndRenderClusterRoleBinding(t, output, 1)
+	})
+}
+
+func TestDatabaseAutoBackup(t *testing.T) {
+	// Path to the helm chart we will test
+	helmChartPath := testlib.DATABASE_HELM_CHART_PATH
+
+	t.Run("testNegative", func(t *testing.T) {
+		options := &helm.Options{
+			SetValues: map[string]string{
+				"database.autoBackup.enabled": "true",
+			},
+		}
+
+		_, err := helm.RenderTemplateE(t, options, helmChartPath, "release-name", []string{"templates/cronjob.yaml"})
+		assert.ErrorContains(t, err, "database.autoBackup.enabled requires database.sm.operationsSidecar.enabled")
+	})
+
+	domain := "domain"
+	dbName := "db-name"
+
+	t.Run("testDefaults", func(t *testing.T) {
+		options := &helm.Options{
+			SetValues: map[string]string{
+				"database.autoBackup.enabled":           "true",
+				"database.sm.hotCopy.enableBackups":     "false", // Disable hot copy CronJob
+				"admin.domain":                          domain,
+				"database.name":                         dbName,
+				"database.sm.operationsSidecar.enabled": "true",
+			},
+		}
+
+		output := helm.RenderTemplate(t, options, helmChartPath, "release-name", []string{"templates/cronjob.yaml"})
+		for _, obj := range testlib.SplitAndRenderCronJob(t, output, 1) {
+			assert.Contains(t, obj.Name, "-database-backup")
+
+			spec := obj.Spec
+			assert.True(t, *spec.Suspend, "If a schedule is not set, autoBackup should be suspended")
+			assert.Equal(t, batchv1.ForbidConcurrent, spec.ConcurrencyPolicy)
+			assert.Equal(t, 1, len(spec.JobTemplate.Spec.Template.Spec.Containers))
+
+			container := spec.JobTemplate.Spec.Template.Spec.Containers[0]
+			assert.Equal(t, "snapshotter", container.Name)
+			assert.Contains(t, container.Image, "ghcr.io/nuodb/nuodb-cp-images")
+
+			valueFrom := &corev1.EnvVarSource{
+				FieldRef: &corev1.ObjectFieldSelector{
+					FieldPath: "metadata.labels['batch.kubernetes.io/job-name']",
+				},
+			}
+			assert.True(t, testlib.EnvContainsValueFrom(container.Env, "JOB_NAME", valueFrom), "JOB_NAME not set in Job environment")
+
+			command := container.Command
+			assert.Contains(t, command[0], "nuodb-cp-operator")
+			assert.Equal(t, "snapshot", command[1])
+			assert.Equal(t, "create", command[2])
+			assert.Equal(t, domain, command[3])
+			assert.Equal(t, dbName, command[4])
+			assert.False(t, testlib.ArgContains(command, "--wait-snapshot-ready"), "wait-snapshot-ready should not be set")
+
+			idSet := false
+			for i, arg := range command {
+				if arg == "--id" {
+					assert.False(t, idSet, "Backup ID set twice")
+					idSet = true
+					assert.Equal(t, "$(JOB_NAME)", command[i+1])
+				}
+			}
+			assert.True(t, idSet, "Backup job is not setting backup ID")
+		}
+	})
+
+	t.Run("testValues", func(t *testing.T) {
+		options := &helm.Options{
+			SetValues: map[string]string{
+				"database.autoBackup.enabled":           "true",
+				"database.sm.hotCopy.enableBackups":     "false", // Disable hot copy CronJob
+				"admin.domain":                          domain,
+				"database.name":                         dbName,
+				"database.sm.operationsSidecar.enabled": "true",
+
+				"database.autoBackup.schedule":          "0 0 1 1 *",
+				"database.autoBackup.image.registry":    "myreg",
+				"database.autoBackup.image.repository":  "somerepo",
+				"database.autoBackup.image.tag":         "1.2.3",
+				"database.autoBackup.image.pullPolicy":  "Never",
+				"database.autoBackup.timeouts.request":  "123",
+				"database.autoBackup.timeouts.hooks":    "456",
+				"database.autoBackup.timeouts.complete": "789",
+				"database.autoBackup.waitReady":         "true",
+			},
+		}
+
+		output := helm.RenderTemplate(t, options, helmChartPath, "release-name", []string{"templates/cronjob.yaml"})
+		for _, obj := range testlib.SplitAndRenderCronJob(t, output, 1) {
+			assert.Contains(t, obj.Name, "-database-backup")
+
+			spec := obj.Spec
+			assert.Nil(t, spec.Suspend, "If a schedule is set, autoBackup should not be suspended")
+			assert.Equal(t, "0 0 1 1 *", spec.Schedule)
+			assert.Equal(t, batchv1.ForbidConcurrent, spec.ConcurrencyPolicy)
+			assert.Equal(t, 1, len(spec.JobTemplate.Spec.Template.Spec.Containers))
+
+			container := spec.JobTemplate.Spec.Template.Spec.Containers[0]
+			assert.Equal(t, "snapshotter", container.Name)
+			assert.Equal(t, "myreg/somerepo:1.2.3", container.Image)
+			assert.Equal(t, corev1.PullNever, container.ImagePullPolicy)
+
+			valueFrom := &corev1.EnvVarSource{
+				FieldRef: &corev1.ObjectFieldSelector{
+					FieldPath: "metadata.labels['batch.kubernetes.io/job-name']",
+				},
+			}
+			assert.True(t, testlib.EnvContainsValueFrom(container.Env, "JOB_NAME", valueFrom), "JOB_NAME not set in Job environment")
+
+			command := container.Command
+			assert.Contains(t, command[0], "nuodb-cp-operator")
+			assert.Equal(t, "snapshot", command[1])
+			assert.Equal(t, "create", command[2])
+			assert.Equal(t, domain, command[3])
+			assert.Equal(t, dbName, command[4])
+			assert.True(t, testlib.ArgContains(command, "--wait-snapshot-ready"), "wait-snapshot-ready was not set")
+
+			idSet := false
+			reqTimeSet := false
+			hooksTimeSet := false
+			compTimeSet := false
+			for i, arg := range command {
+				switch arg {
+				case "--id":
+					assert.False(t, idSet, "Backup ID set twice")
+					idSet = true
+					assert.Equal(t, "$(JOB_NAME)", command[i+1])
+				case "--request-timeout":
+					assert.False(t, reqTimeSet, "request-timeout set twice")
+					reqTimeSet = true
+					assert.Equal(t, "123", command[i+1])
+				case "--hooks-timeout":
+					assert.False(t, hooksTimeSet, "hooks-timeout set twice")
+					hooksTimeSet = true
+					assert.Equal(t, "456", command[i+1])
+				case "--complete-timeout":
+					assert.False(t, compTimeSet, "complete-timeout set twice")
+					compTimeSet = true
+					assert.Equal(t, "789", command[i+1])
+				}
+			}
+			assert.True(t, idSet, "Backup job is not setting backup ID")
+			assert.True(t, reqTimeSet, "Backup job is not setting request-timeout")
+			assert.True(t, hooksTimeSet, "Backup job is not setting hooks-timeout")
+			assert.True(t, compTimeSet, "Backup job is not setting complete-timeout")
+		}
 	})
 }

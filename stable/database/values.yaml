@@ -66,6 +66,13 @@ nuodb:
   # the name of the ServiceAccount to use for all NuoDB Pods
   serviceAccount: nuodb
 
+  # Unless set to false, a Roles and RoleBindings will be created as needed 
+  # and added to  nuodb.serviceAccount
+  addRoleBinding: true
+
+  # If addRoleBinding is true, also add ClusterRoles and ClusterRoleBindings
+  addClusterRoleBinding: true
+
 admin:
   # domain is the name of the NuoDB administration domain (e.g. the cluster name)
   domain: nuodb
@@ -1004,6 +1011,35 @@ database:
   # https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set
   resourceLabels: {}
 
+  autoBackup:
+    # Set to true to create a CronJob for automated backups
+    enable: false
+
+    # CronJob schedule, see: https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/#schedule-syntax
+    # If not set, CronJob will be suspended and can be used as a Job template.
+    schedule: ""
+    
+    # Change snapshotter image.
+    image:
+      registry: ghcr.io
+      repository: nuodb/nuodb-cp-images
+      tag: "2.14.0"
+      pullPolicy: IfNotPresent
+    
+    # Backup timeouts
+    timeouts:
+      # Timeout for a requested snapshot to be started, in seconds.
+      request: 300
+    
+      # Timeout for pre and post hooks, in seconds. 
+      hooks: 10
+    
+      # Timeout for a running snapshot to complete, in seconds.
+      complete: 300
+    
+    # Wait for snapshots to be ready before resuming SM.
+    waitReady: false
+  
   legacy:
     headlessService:
       enabled: false
