@@ -1481,3 +1481,15 @@ func CreateConfigMap(t *testing.T, namespaceName string, cmName string, data map
 
 	AddTeardown(TEARDOWN_CONFIG_MAP, func() { k8s.KubectlDeleteFromStringE(t, kubectlOptions, text) })
 }
+
+// CreateJobFrom creates a Job from a CronJob
+func CreateJobFrom(t *testing.T, namespace string, jobName string, from string) {
+	options := k8s.NewKubectlOptions("", "", namespace)
+
+	k8s.RunKubectl(t, options, "create", "job", jobName, "--from=cronjob/"+from)
+	AddTeardown(TEARDOWN_JOB, func() {
+		if err := k8s.RunKubectlE(t, options, "delete", "job", jobName); err != nil {
+			require.ErrorContains(t, err, "NotFound", "Error cleaning up job %s", jobName)
+		}
+	})
+}

@@ -569,13 +569,13 @@ spec:
 			"database.sm.noHotCopy.journalPath.persistence.storageClass": testlib.SNAPSHOTABLE_STORAGE_CLASS,
 			"database.persistence.storageClass":                          testlib.SNAPSHOTABLE_STORAGE_CLASS,
 			// Must match partial-restore PVC size; Longhorn rejects clone if sizes differ.
-			"database.persistence.size":                                  "1Gi",
-			"database.persistence.archiveDataSource.name":                "partial-restore",
-			"database.persistence.archiveDataSource.kind":                "PersistentVolumeClaim",
-			"database.persistence.archiveDataSource.apiGroup":            "",
-			"database.snapshotRestore.backupId":                          "abc123",
-			"database.sm.noHotCopy.replicas":                             "1",
-			"database.sm.hotCopy.enablePod":                              "false",
+			"database.persistence.size":                       "1Gi",
+			"database.persistence.archiveDataSource.name":     "partial-restore",
+			"database.persistence.archiveDataSource.kind":     "PersistentVolumeClaim",
+			"database.persistence.archiveDataSource.apiGroup": "",
+			"database.snapshotRestore.backupId":               "abc123",
+			"database.sm.noHotCopy.replicas":                  "1",
+			"database.sm.hotCopy.enablePod":                   "false",
 		},
 	}
 	dbRelease := testlib.StartDatabase(t, namespaceName, admin0, options)
@@ -1111,4 +1111,114 @@ func TestKubernetesSnapshotRestorePreprovisionVolumes(t *testing.T) {
 // sources specified for pre-provisioned PVCs
 func TestKubernetesSnapshotRestoreInPlace(t *testing.T) {
 	runTestKubernetesSnapshotRestore(t, true, true)
+}
+
+func TestAutobackupRestore(t *testing.T) {
+	defer testlib.VerifyTeardown(t)
+	defer testlib.Teardown(testlib.TEARDOWN_ADMIN)
+	// Create admin release
+	adminRelease, namespaceName := testlib.StartAdmin(t, &helm.Options{}, 1, "")
+
+	admin := fmt.Sprintf("%s-nuodb-cluster0", adminRelease)
+	admin0 := fmt.Sprintf("%s-0", admin)
+	defer testlib.Teardown(testlib.TEARDOWN_DATABASE)
+	// Create database release with snapshottable storage class and backup hooks enabled
+	sourceDatabaseRelease := testlib.StartDatabase(t, namespaceName, admin0, &helm.Options{
+		SetValues: map[string]string{
+			"database.sm.resources.requests.cpu":                         testlib.MINIMAL_VIABLE_ENGINE_CPU,
+			"database.sm.resources.requests.memory":                      testlib.MINIMAL_VIABLE_ENGINE_MEMORY,
+			"database.te.resources.requests.cpu":                         testlib.MINIMAL_VIABLE_ENGINE_CPU,
+			"database.te.resources.requests.memory":                      testlib.MINIMAL_VIABLE_ENGINE_MEMORY,
+			"database.persistence.storageClass":                          testlib.SNAPSHOTABLE_STORAGE_CLASS,
+			"database.sm.noHotCopy.journalPath.persistence.storageClass": testlib.SNAPSHOTABLE_STORAGE_CLASS,
+			"database.sm.noHotCopy.journalPath.enabled":                  "true",
+			"database.sm.noHotCopy.replicas":                             "1",
+			"database.sm.hotCopy.replicas":                               "0",
+			"database.backupHooks.enabled":                               "true",
+			"database.autoBackup.enabled":                                "true",
+		},
+	})
+
+	// Write some data
+	output, err := testlib.RunSQL(t, namespaceName, admin0, "demo", "CREATE TABLE testtbl (id INT); INSERT INTO testtbl (id) values (123)")
+	require.NoError(t, err, output)
+
+	cronJob := fmt.Sprintf("%s-nuodb-cluster0-demo-backup", sourceDatabaseRelease)
+	backupId := namespaceName + "-backup"
+
+	defer testlib.Teardown(testlib.TEARDOWN_JOB)
+	defer testlib.Teardown(testlib.TEARDOWN_BACKUP)
+
+	testlib.CreateJobFrom(t, namespaceName, backupId, cronJob)
+
+	testlib.AddTeardown(testlib.TEARDOWN_BACKUP, func() { testlib.CleanupBackup(t, namespaceName, backupId) })
+
+	kubectlOptions := k8s.NewKubectlOptions("", "", namespaceName)
+	testlib.AwaitJobSucceeded(t, namespaceName, backupId, 120*time.Second)
+
+	// Delete snapshotted database to ensure K8s cluster has capacity for cloned database
+	err = helm.DeleteE(t, &helm.Options{KubectlOptions: kubectlOptions}, sourceDatabaseRelease, true)
+	require.NoError(t, err)
+
+	snaps := testlib.FindBackupSnapshots(t, namespaceName, backupId)
+	var archiveSnap, journalSnap string
+	for _, snap := range snaps {
+		if strings.HasPrefix(snap, "archive") {
+			archiveSnap = snap
+		} else if strings.HasPrefix(snap, "journal") {
+			journalSnap = snap
+		}
+	}
+
+	require.NotEmpty(t, archiveSnap, "Could not find VolumeSnapshot for archive.")
+	require.NotEmpty(t, journalSnap, "Could not find VolumeSnapshot for journal.")
+
+	// Create database release for cloned database from snapshots
+	restoredDb := "db-clone"
+	options := &helm.Options{
+		SetValues: map[string]string{
+			"database.sm.resources.requests.cpu":                         "250m",
+			"database.sm.resources.requests.memory":                      testlib.MINIMAL_VIABLE_ENGINE_MEMORY,
+			"database.te.resources.requests.cpu":                         "250m",
+			"database.te.resources.requests.memory":                      testlib.MINIMAL_VIABLE_ENGINE_MEMORY,
+			"database.sm.noHotCopy.journalPath.persistence.storageClass": testlib.SNAPSHOTABLE_STORAGE_CLASS,
+			"database.persistence.storageClass":                          testlib.SNAPSHOTABLE_STORAGE_CLASS,
+			"database.name":                                              restoredDb,
+			"database.snapshotRestore.backupId":                          backupId,
+			"database.sm.noHotCopy.journalPath.enabled":                  "true",
+			"database.sm.noHotCopy.replicas":                             "1",
+			"database.sm.hotCopy.enablePod":                              "false",
+			"database.persistence.archiveDataSource.name":                archiveSnap,
+			"database.persistence.journalDataSource.name":                journalSnap,
+		},
+	}
+	dbRelease := testlib.StartDatabase(t, namespaceName, admin0, options)
+
+	// Verify that the restored.txt file is found
+	restoredSmPod := fmt.Sprintf("sm-%s-nuodb-cluster0-%s-0", dbRelease, restoredDb)
+	output, err = k8s.RunKubectlAndGetOutputE(t, kubectlOptions, "exec", restoredSmPod, "-c", "engine", "--",
+		"cat", "/var/opt/nuodb/archive/nuodb/"+restoredDb+"/restored.txt")
+	require.NoError(t, err, output)
+	require.Equal(t, backupId, strings.TrimSpace(output))
+
+	// Make sure data written to clone is present
+	output, err = testlib.RunSQL(t, namespaceName, admin0, restoredDb, "SELECT id FROM testtbl")
+	require.NoError(t, err, output)
+	require.True(t, strings.Contains(output, "123"))
+
+	t.Run("restartDatabase", func(t *testing.T) {
+		// Write more data
+		output, err = testlib.RunSQL(t, namespaceName, admin0, restoredDb, "INSERT INTO testtbl (id) values (456)")
+		require.NoError(t, err, output)
+
+		// Restart database
+		testlib.RestartDatabasePods(t, namespaceName, dbRelease, options)
+		testlib.AwaitDatabaseUp(t, namespaceName, admin0, restoredDb, 2)
+
+		// Make sure all expected data is present
+		output, err = testlib.RunSQL(t, namespaceName, admin0, restoredDb, "SELECT id FROM testtbl")
+		require.NoError(t, err, output)
+		require.True(t, strings.Contains(output, "123"))
+		require.True(t, strings.Contains(output, "456"))
+	})
 }
