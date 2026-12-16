@@ -3,3 +3,7 @@
 NuoDB can be accessed via port 48004 on the following DNS name from within your cluster:
 
   {{ template "admin.address" . }}.cluster.local - Read/Write connection
+{{ if eq (include "defaultfalse" .Values.database.autoBackup.enabled) "true" }}
+To manually trigger a backup, run:
+kubectl create job my-backup --from={{ template "database.fullname" . }}-backup
+{{- end }}

@@ -33,6 +33,7 @@ const TEARDOWN_NGINX = "nginx"
 const TEARDOWN_HAPROXY = "haproxy"
 const TEARDOWN_CSIDRIVER_FS = "csidriver-fs"
 const TEARDOWN_CONFIG_MAP = "config-map"
+const TEARDOWN_JOB = "job"
 
 const ADMIN_HELM_CHART_PATH = "../../stable/admin"
 const DATABASE_HELM_CHART_PATH = "../../stable/database"
@@ -56,7 +57,8 @@ const MINIMAL_VIABLE_ENGINE_CPU = "500m"
 const MINIMAL_VIABLE_ENGINE_MEMORY = "500Mi"
 
 // Defaults match Minikube CI (csi-hostpath-driver addon). Override for other clusters, e.g.:
-//   NUODB_SNAPSHOTABLE_STORAGE_CLASS=longhorn NUODB_VOLUME_SNAPSHOT_CLASS=longhorn
+//
+//	NUODB_SNAPSHOTABLE_STORAGE_CLASS=longhorn NUODB_VOLUME_SNAPSHOT_CLASS=longhorn
 var SNAPSHOTABLE_STORAGE_CLASS = envOrDefault("NUODB_SNAPSHOTABLE_STORAGE_CLASS", "csi-hostpath-sc")
 var VOLUME_SNAPSHOT_CLASS = envOrDefault("NUODB_VOLUME_SNAPSHOT_CLASS", "csi-hostpath-snapclass")
 

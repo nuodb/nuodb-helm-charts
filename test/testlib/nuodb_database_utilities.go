@@ -3,6 +3,7 @@ package testlib
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -933,4 +934,29 @@ func GetDatabaseCredentials(t *testing.T, namespaceName string, domainName strin
 	require.True(t, ok)
 
 	return string(dbaUser), string(dbaPassword)
+}
+
+// CleanupBackup deletes all the resources making up a (Control Plane) backup
+func CleanupBackup(t *testing.T, namespaceName, backupId string) {
+	options := k8s.NewKubectlOptions("", "", namespaceName)
+	vsErr := k8s.RunKubectlE(t, options, "delete", "volumesnapshot", "-l", "backup.cp.nuodb.com/backup-id="+backupId)
+	secErr := k8s.RunKubectlE(t, options, "delete", "secret", "-l", "backup.cp.nuodb.com/backup-id="+backupId)
+
+	require.NoError(t, errors.Join(vsErr, secErr))
+}
+
+// FindBackupSnapshots gets all of the VolumeSnapshot resources for a given backup
+func FindBackupSnapshots(t *testing.T, namespaceName, backupId string) []string {
+	options := k8s.NewKubectlOptions("", "", namespaceName)
+	out, err := k8s.RunKubectlAndGetOutputE(t,
+		options,
+		"get",
+		"volumesnapshot",
+		"-l",
+		"backup.cp.nuodb.com/backup-id="+backupId,
+		"--no-headers",
+		"-o",
+		"custom-columns=NAME:metadata.name")
+	require.Empty(t, err)
+	return strings.Fields(out)
 }

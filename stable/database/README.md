@@ -382,6 +382,13 @@ The following tables list the configurable parameters of the `database` chart an
 | `automaticProtocolUpgrade.enabled` | Enable automatic database protocol upgrade and a Transaction Engine (TE) restart as an upgrade finalization step done by Kubernetes Aware Admin (KAA). Applicable for NuoDB major versions upgrade only. Requires NuoDB 4.2.3+ | `false` |
 | `automaticProtocolUpgrade.tePreferenceQuery` | LBQuery expression to select the TE that will be restarted after a successful database protocol upgrade. Defaults to random Transaction Engine (TE) in MONITORED state | `""` |
 | `resourceLabels` | Custom labels attached to the Kubernetes resources installed by this Helm chart. The labels are immutable and can't be changed with Helm upgrade | `{}` |
+| `autoBackup.enabled` | Create a CronJob for automated backups  | `false` |
+| `autoBackup.schedule` | CronJob schedule | `"@weekly"` |
+| `autoBackup.suspend` | Create the backup CronJob as suspended. If suspended, the CronJob can still be used a template for on demand backups. | `false` |
+| `autoBackup.waitReady` | Wait for snapshots to reach a `readyToRestore` status before resuming SM. For some cloud providers, the backup is not durable until this state is set. | `false` |
+| `autoBackup.timeouts.request` | Timeout for a requested snapshot to be started, in seconds. | `300` |
+| `autoBackup.timeouts.hooks` | Timeout for pre and post hooks, in seconds. | `10` |
+| `autoBackup.timeouts.complete` | Timeout for a running snapshot to complete, in seconds. | `300` |
 
 ##### Note:
 
