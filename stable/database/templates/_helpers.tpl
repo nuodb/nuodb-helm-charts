@@ -26,7 +26,7 @@ and we have to allow for added suffixes including "-hotcopy" and "-NN" where NN 
 {{- end -}}
 
 {{/*
-Create a cluster unique app name.
+A cluster unique identifier for this helm release.
 */}}
 {{- define "database.fullclustername" -}}
 {{- $name := include "database.fullname" . -}}

@@ -1495,8 +1495,6 @@ func CreateJobFrom(t *testing.T, namespace string, jobName string, from string) 
 		for _, pod := range pods {
 			GetAppLog(t, namespace, pod.Name, "", &corev1.PodLogOptions{})
 		}
-		if err := k8s.RunKubectlE(t, options, "delete", "job", jobName); err != nil {
-			require.ErrorContains(t, err, "NotFound", "Error cleaning up job %s", jobName)
-		}
+		k8s.RunKubectl(t, options, "delete", "job", jobName, "--ignore-not-found")
 	})
 }

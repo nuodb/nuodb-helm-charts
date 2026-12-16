@@ -1013,11 +1013,14 @@ database:
 
   autoBackup:
     # Set to true to create a CronJob for automated backups
-    enable: false
+    enabled: false
 
     # CronJob schedule, see: https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/#schedule-syntax
-    # If not set, CronJob will be suspended and can be used as a Job template.
-    schedule: ""
+    schedule: "@weekly"
+
+    # Create the backup CronJob as suspended. If suspended, the CronJob can still
+    # be used a template for on demand backups using `kubectl create job --from`.
+    suspend: false
     
     # Change snapshotter image.
     image:
@@ -1037,7 +1040,8 @@ database:
       # Timeout for a running snapshot to complete, in seconds.
       complete: 300
     
-    # Wait for snapshots to be ready before resuming SM.
+    # Wait for snapshots to reach a `readyToRestore` status before resuming SM.
+    # For some cloud providers, the backup is not durable until this state is set.
     waitReady: false
   
   legacy:

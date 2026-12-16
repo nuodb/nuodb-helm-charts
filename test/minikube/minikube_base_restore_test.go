@@ -568,14 +568,13 @@ spec:
 			"database.te.resources.requests.memory":                      testlib.MINIMAL_VIABLE_ENGINE_MEMORY,
 			"database.sm.noHotCopy.journalPath.persistence.storageClass": testlib.SNAPSHOTABLE_STORAGE_CLASS,
 			"database.persistence.storageClass":                          testlib.SNAPSHOTABLE_STORAGE_CLASS,
-			// Must match partial-restore PVC size; Longhorn rejects clone if sizes differ.
-			"database.persistence.size":                       "1Gi",
-			"database.persistence.archiveDataSource.name":     "partial-restore",
-			"database.persistence.archiveDataSource.kind":     "PersistentVolumeClaim",
-			"database.persistence.archiveDataSource.apiGroup": "",
-			"database.snapshotRestore.backupId":               "abc123",
-			"database.sm.noHotCopy.replicas":                  "1",
-			"database.sm.hotCopy.enablePod":                   "false",
+			"database.persistence.size":                                  "1Gi",
+			"database.persistence.archiveDataSource.name":                "partial-restore",
+			"database.persistence.archiveDataSource.kind":                "PersistentVolumeClaim",
+			"database.persistence.archiveDataSource.apiGroup":            "",
+			"database.snapshotRestore.backupId":                          "abc123",
+			"database.sm.noHotCopy.replicas":                             "1",
+			"database.sm.hotCopy.enablePod":                              "false",
 		},
 	}
 	dbRelease := testlib.StartDatabase(t, namespaceName, admin0, options)
@@ -1136,6 +1135,7 @@ func TestAutobackupRestore(t *testing.T) {
 			"database.sm.hotCopy.replicas":                               "0",
 			"database.backupHooks.enabled":                               "true",
 			"database.autoBackup.enabled":                                "true",
+			"database.autoBackup.suspend":                                "true",
 		},
 	})
 

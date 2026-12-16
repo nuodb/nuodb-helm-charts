@@ -5091,7 +5091,7 @@ func TestDatabaseAutoBackup(t *testing.T) {
 		}
 
 		_, err := helm.RenderTemplateE(t, options, helmChartPath, "release-name", []string{"templates/cronjob.yaml"})
-		assert.ErrorContains(t, err, "database.autoBackup.enabled requires database.sm.operationsSidecar.enabled")
+		assert.ErrorContains(t, err, "database.autoBackup.enabled=true requires database.sm.operationsSidecar.enabled=true")
 	})
 
 	domain := "domain"
@@ -5113,7 +5113,8 @@ func TestDatabaseAutoBackup(t *testing.T) {
 			assert.Contains(t, obj.Name, "-database-backup")
 
 			spec := obj.Spec
-			assert.True(t, *spec.Suspend, "If a schedule is not set, autoBackup should be suspended")
+			assert.False(t, *spec.Suspend, "By default, autoBackup should not be suspended")
+			assert.Equal(t, "@weekly", spec.Schedule)
 			assert.Equal(t, batchv1.ForbidConcurrent, spec.ConcurrencyPolicy)
 			assert.Equal(t, 1, len(spec.JobTemplate.Spec.Template.Spec.Containers))
 
@@ -5128,20 +5129,20 @@ func TestDatabaseAutoBackup(t *testing.T) {
 			}
 			assert.True(t, testlib.EnvContainsValueFrom(container.Env, "JOB_NAME", valueFrom), "JOB_NAME not set in Job environment")
 
-			command := container.Command
-			assert.Contains(t, command[0], "nuodb-cp-operator")
-			assert.Equal(t, "snapshot", command[1])
-			assert.Equal(t, "create", command[2])
-			assert.Equal(t, domain, command[3])
-			assert.Equal(t, dbName, command[4])
-			assert.False(t, testlib.ArgContains(command, "--wait-snapshot-ready"), "wait-snapshot-ready should not be set")
+			args := container.Args
+			assert.Equal(t, "nuodb-cp-operator", args[0])
+			assert.Equal(t, "snapshot", args[1])
+			assert.Equal(t, "create", args[2])
+			assert.Equal(t, domain, args[3])
+			assert.Equal(t, dbName, args[4])
+			assert.False(t, testlib.ArgContains(args, "--wait-snapshot-ready"), "wait-snapshot-ready should not be set")
 
 			idSet := false
-			for i, arg := range command {
+			for i, arg := range args {
 				if arg == "--id" {
 					assert.False(t, idSet, "Backup ID set twice")
 					idSet = true
-					assert.Equal(t, "$(JOB_NAME)", command[i+1])
+					assert.Equal(t, "$(JOB_NAME)", args[i+1])
 				}
 			}
 			assert.True(t, idSet, "Backup job is not setting backup ID")
@@ -5166,6 +5167,7 @@ func TestDatabaseAutoBackup(t *testing.T) {
 				"database.autoBackup.timeouts.hooks":    "456",
 				"database.autoBackup.timeouts.complete": "789",
 				"database.autoBackup.waitReady":         "true",
+				"database.autoBackup.suspend":           "true",
 			},
 		}
 
@@ -5174,7 +5176,7 @@ func TestDatabaseAutoBackup(t *testing.T) {
 			assert.Contains(t, obj.Name, "-database-backup")
 
 			spec := obj.Spec
-			assert.Nil(t, spec.Suspend, "If a schedule is set, autoBackup should not be suspended")
+			assert.True(t, *spec.Suspend, "autoBackup should be suspended")
 			assert.Equal(t, "0 0 1 1 *", spec.Schedule)
 			assert.Equal(t, batchv1.ForbidConcurrent, spec.ConcurrencyPolicy)
 			assert.Equal(t, 1, len(spec.JobTemplate.Spec.Template.Spec.Containers))
@@ -5191,36 +5193,36 @@ func TestDatabaseAutoBackup(t *testing.T) {
 			}
 			assert.True(t, testlib.EnvContainsValueFrom(container.Env, "JOB_NAME", valueFrom), "JOB_NAME not set in Job environment")
 
-			command := container.Command
-			assert.Contains(t, command[0], "nuodb-cp-operator")
-			assert.Equal(t, "snapshot", command[1])
-			assert.Equal(t, "create", command[2])
-			assert.Equal(t, domain, command[3])
-			assert.Equal(t, dbName, command[4])
-			assert.True(t, testlib.ArgContains(command, "--wait-snapshot-ready"), "wait-snapshot-ready was not set")
+			args := container.Args
+			assert.Equal(t, "nuodb-cp-operator", args[0])
+			assert.Equal(t, "snapshot", args[1])
+			assert.Equal(t, "create", args[2])
+			assert.Equal(t, domain, args[3])
+			assert.Equal(t, dbName, args[4])
+			assert.True(t, testlib.ArgContains(args, "--wait-snapshot-ready"), "wait-snapshot-ready was not set")
 
 			idSet := false
 			reqTimeSet := false
 			hooksTimeSet := false
 			compTimeSet := false
-			for i, arg := range command {
+			for i, arg := range args {
 				switch arg {
 				case "--id":
 					assert.False(t, idSet, "Backup ID set twice")
 					idSet = true
-					assert.Equal(t, "$(JOB_NAME)", command[i+1])
+					assert.Equal(t, "$(JOB_NAME)", args[i+1])
 				case "--request-timeout":
 					assert.False(t, reqTimeSet, "request-timeout set twice")
 					reqTimeSet = true
-					assert.Equal(t, "123", command[i+1])
+					assert.Equal(t, "123", args[i+1])
 				case "--hooks-timeout":
 					assert.False(t, hooksTimeSet, "hooks-timeout set twice")
 					hooksTimeSet = true
-					assert.Equal(t, "456", command[i+1])
+					assert.Equal(t, "456", args[i+1])
 				case "--complete-timeout":
 					assert.False(t, compTimeSet, "complete-timeout set twice")
 					compTimeSet = true
-					assert.Equal(t, "789", command[i+1])
+					assert.Equal(t, "789", args[i+1])
 				}
 			}
 			assert.True(t, idSet, "Backup job is not setting backup ID")
