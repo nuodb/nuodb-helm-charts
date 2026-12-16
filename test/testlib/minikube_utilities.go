@@ -890,10 +890,11 @@ func VerifyCertificateInLog(t *testing.T, namespace string, podName string, expe
 	buf, err := io.ReadAll(getAppLogStream(t, namespace, podName, &corev1.PodLogOptions{}))
 	require.NoError(t, err)
 
-	fullLog := string(buf)
+	// Log message has inconsistent capitalization between NuoDB 8.X and 9.X
+	fullLog := strings.ToLower(string(buf))
 
-	require.True(t, strings.Contains(standardizeSpaces(fullLog), expectedLogLine),
-		"`%s` not found in:\n %s", expectedLogLine, fullLog)
+	require.True(t, strings.Contains(standardizeSpaces(fullLog), strings.ToLower(expectedLogLine)),
+		"`%s` not found in:\n %s", expectedLogLine, standardizeSpaces(fullLog))
 }
 
 func KillAdminPod(t *testing.T, namespace string, podName string) {
